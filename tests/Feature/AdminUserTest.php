@@ -5,6 +5,7 @@ use App\Models\Solve;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Inertia\Support\SessionKey;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -38,6 +39,50 @@ test('the admin adds a verified student with the chosen password', function () {
         ->and($student->isAdmin())->toBeFalse()
         ->and($student->email_verified_at)->not->toBeNull()
         ->and(Hash::check('tulip-ledger-42', $student->password))->toBeTrue();
+});
+
+test('a student added by the admin gets their exact email and password by email', function () {
+    // "_", "<" and "&" would be mangled by Markdown or HTML escaping.
+    $this->post(route('admin.users.store'), [
+        'name' => "Maria O'Reyes",
+        'email' => 'maria@school.example',
+        'password' => 'Tulip_<ledger>&42',
+    ])->assertRedirect();
+
+    $sent = app('mailer')->getSymfonyTransport()->messages();
+    expect($sent)->toHaveCount(1);
+
+    $mail = $sent->first()->getOriginalMessage();
+    expect($mail->getTo()[0]->getAddress())->toBe('maria@school.example')
+        ->and($mail->getTextBody())->toContain("Hi Maria O'Reyes,", 'Email: maria@school.example', 'Password: Tulip_<ledger>&42', route('login'));
+    expect(session(SessionKey::FLASH_DATA)['toast']['type'])->toBe('success');
+});
+
+test('with a mailer that logs no password is written to the log, and the admin is told', function (string $mailer) {
+    config(['mail.default' => $mailer]);
+    Notification::fake();
+
+    $this->post(route('admin.users.store'), [
+        'name' => 'Maria Reyes',
+        'email' => 'maria@school.example',
+        'password' => 'tulip-ledger-42',
+    ])->assertRedirect();
+
+    Notification::assertNothingSent();
+    expect(session(SessionKey::FLASH_DATA)['toast']['message'])->toContain('give them the password yourself');
+})->with(['log', 'failover']); // failover falls back to the log when SMTP is down
+
+test('a failed email still keeps the new student and warns the admin', function () {
+    Notification::shouldReceive('send')->andThrow(new RuntimeException('SMTP down'));
+
+    $this->post(route('admin.users.store'), [
+        'name' => 'Maria Reyes',
+        'email' => 'maria@school.example',
+        'password' => 'tulip-ledger-42',
+    ])->assertRedirect();
+
+    $this->assertDatabaseHas('users', ['email' => 'maria@school.example']);
+    expect(session(SessionKey::FLASH_DATA)['toast'])->toMatchArray(['type' => 'warning']);
 });
 
 test('a student needs a unique email and a valid password', function () {

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Models\User;
+use App\Notifications\StudentAccountCreated;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +15,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class UserController extends Controller
 {
@@ -37,17 +39,37 @@ class UserController extends Controller
     }
 
     /**
-     * Add one student with a password the admin chose.
+     * Add one student with a password the admin chose, and email them their login details.
      */
     public function store(StoreUserRequest $request): RedirectResponse
     {
+        $password = $request->string('password')->toString();
         $user = $this->createStudent(
             $request->string('name')->toString(),
             $request->string('email')->toString(),
-            $request->string('password')->toString(),
+            $password,
         );
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => "Added {$user->name}."]);
+        $toast = ['type' => 'success', 'message' => "Added {$user->name} and emailed their login details."];
+
+        // A log transport, also as a failover fallback, would write the password into storage/logs.
+        $mailers = config('mail.mailers');
+        $chain = $mailers[config('mail.default')]['mailers'] ?? [config('mail.default')];
+        $logsMail = collect($chain)->contains(fn (string $mailer): bool => ($mailers[$mailer]['transport'] ?? null) === 'log');
+
+        if ($logsMail) {
+            $toast['message'] = "Added {$user->name}. Email is not set up on this server, so give them the password yourself.";
+        } else {
+            try {
+                $user->notify(new StudentAccountCreated($password));
+            } catch (Throwable $e) {
+                // The account is already saved; the admin can still hand over the password.
+                report($e);
+                $toast = ['type' => 'warning', 'message' => "Added {$user->name}, but the email could not be sent. Give them the password yourself."];
+            }
+        }
+
+        Inertia::flash('toast', $toast);
 
         return back();
     }

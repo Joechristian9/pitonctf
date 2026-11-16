@@ -187,7 +187,7 @@ function AddStudentsDialog() {
                     <DialogTitle>Add students</DialogTitle>
                     <DialogDescription>
                         {mode === 'one'
-                            ? 'You choose the password and give it to the student.'
+                            ? 'You choose the password. The student gets their login details by email, if email is set up on this server.'
                             : 'One student per line as "Name, email". Passwords are generated and shown once.'}
                     </DialogDescription>
                 </DialogHeader>
